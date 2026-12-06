@@ -34,7 +34,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     get_engine()
     if settings.secret_key == INSECURE_DEFAULT_SECRET:
         log.warning(
-            "SECRET_KEY is the insecure default. Run `fintrack gen-keys` and set it in .env."
+            "SECRET_KEY is the insecure default (KEYS_FILE couldn't be used). Run "
+            "`fintrack gen-keys` and set it in .env."
         )
     if not settings.encryption_key:
         log.warning("ENCRYPTION_KEY is not set; adding SimpleFIN connections will fail.")

@@ -20,6 +20,7 @@ os.environ.update(
         "RUN_SCHEDULER": "false",
         "SECRET_KEY": secrets.token_urlsafe(48),  # random per run, like `fintrack gen-keys`
         "ENCRYPTION_KEY": Fernet.generate_key().decode(),
+        "KEYS_FILE": "",  # no generated keys file: tests set their own (and test it explicitly)
         "ALLOW_SIGNUP": "true",
         "DATABASE_URL": "sqlite:///:memory:",  # replaced per test by the `engine` fixture
         # The tests' mock SimpleFIN servers live on example.com.

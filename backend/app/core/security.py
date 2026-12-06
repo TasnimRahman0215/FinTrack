@@ -99,8 +99,8 @@ def fernet() -> Fernet:
     key = get_settings().encryption_key
     if not key:
         raise ConfigError(
-            "ENCRYPTION_KEY is not set. It's a key FinTrack generates itself (not from SimpleFIN): "
-            "run `fintrack gen-keys` and paste it into backend/.env."
+            "ENCRYPTION_KEY is not set. FinTrack normally generates it on first start (in "
+            "KEYS_FILE); otherwise run `fintrack gen-keys` and paste it into backend/.env."
         )
     try:
         return Fernet(key.encode())

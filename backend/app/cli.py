@@ -4,6 +4,7 @@ Installed as the `fintrack` command by pyproject.toml ([project.scripts]). Run i
 with the venv active, or in Docker: `docker compose run --rm backend fintrack <command>`.
 """
 
+import os
 import secrets
 import sqlite3
 from datetime import datetime
@@ -24,12 +25,36 @@ app = typer.Typer(help="FinTrack command-line tools.", no_args_is_help=True)
 
 @app.command("gen-keys")
 def gen_keys() -> None:
-    """Print fresh SECRET_KEY and ENCRYPTION_KEY values for your .env file."""
+    """Print a fresh SECRET_KEY and ENCRYPTION_KEY, to set them yourself in .env.
+
+    Not needed for a normal install: FinTrack generates both on first start (see `show-keys`).
+    """
     typer.echo(f"SECRET_KEY={secrets.token_urlsafe(48)}")
     typer.echo(f"ENCRYPTION_KEY={generate_encryption_key()}")
     typer.echo(
         "# Keep ENCRYPTION_KEY safe: changing it makes saved connections unreadable.", err=True
     )
+
+
+@app.command("show-keys")
+def show_keys() -> None:
+    """Print FinTrack's keys (and the backup password, once backups run) for your password manager.
+
+    To move FinTrack to another machine, paste the output into that machine's backend/.env.
+    """
+    settings = get_settings()
+    if not settings.encryption_key:
+        typer.echo("No keys yet: start FinTrack once and they're generated.", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"SECRET_KEY={settings.secret_key}")
+    typer.echo(f"ENCRYPTION_KEY={settings.encryption_key}")
+    # The backup service generates its password next to the keys file (backend/docker/backup.sh).
+    backup_password = os.environ.get("RESTIC_PASSWORD", "")
+    password_file = Path(settings.keys_file).parent / "backup-password"
+    if not backup_password and settings.keys_file and password_file.is_file():
+        backup_password = password_file.read_text().strip()
+    if backup_password:
+        typer.echo(f"RESTIC_PASSWORD={backup_password}")
 
 
 @app.command()

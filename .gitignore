@@ -1,6 +1,7 @@
 # Secrets & local data
 .env
 backend/.env
+backup.env
 frontend/.env
 frontend/.env.local
 backend/data/

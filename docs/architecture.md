@@ -144,7 +144,10 @@ scheduler (every 30 min: syncs connections not synced in SYNC_INTERVAL_HOURS)  o
   pasted token or access URL can't make the server call other addresses. Network error details go to
   the server log, not to users.
 - The Docker image runs with `ENVIRONMENT=production`: it refuses to start unless `SECRET_KEY` is set
-  and at least 32 characters, and it doesn't serve `/api/docs`.
+  and at least 32 characters, and it doesn't serve `/api/docs`. Unless both keys are set in the
+  environment, FinTrack generates them on first start into `KEYS_FILE` (`/data/keys.env`, owner-only,
+  created exclusively so two processes can't save different keys); environment values always win.
+  The restic backups (`backup` service) contain only the database, not this file.
 - SimpleFIN URLs are parsed with the same library (httpx) that sends the request, so the host that
   is checked is the host that is contacted; anything it can't parse is a 400, not a crash.
 - nginx (unprivileged) sends a strict Content-Security-Policy, `X-Frame-Options: DENY`,
