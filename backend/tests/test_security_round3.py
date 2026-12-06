@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from typer.testing import CliRunner
 
 from app.cli import app as cli_app
-from app.core.config import get_settings
+from app.core.config import INSECURE_DEFAULT_SECRET, Settings, get_settings
 from app.core.files import private_dir
 from app.db.session import SessionLocal, init_engine
 from app.models import Account, SecurityEvent, Transaction
@@ -304,7 +304,7 @@ def test_compose_is_hardened_and_local_only_by_default():
     compose = (REPO / "docker-compose.yml").read_text()
     for setting in ("read_only: true", "cap_drop: [ALL]", '"no-new-privileges:true"'):
         assert setting in compose
-    assert compose.count("<<: *hardened") == 3  # backend, frontend, worker
+    assert compose.count("<<: *hardened") == 4  # backend, frontend, worker, backup
     assert '"${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"' in compose
     assert '"127.0.0.1:${BACKEND_PORT:-8000}:8000"' in compose
 
@@ -320,3 +320,68 @@ def test_base_images_are_pinned_by_digest():
         assert refs, dockerfile
         for ref in refs:
             assert "@sha256:" in ref, f"{dockerfile.name}: {ref} isn't pinned by digest"
+
+
+# --- Keys are generated on first start ------------------------------------------------------------
+
+
+def test_keys_are_generated_once_and_reused(tmp_path, monkeypatch):
+    from app.core.config import ensure_keys
+
+    keys_file = tmp_path / "data" / "keys.env"
+    monkeypatch.delenv("SECRET_KEY")
+    monkeypatch.delenv("ENCRYPTION_KEY")
+    first = ensure_keys(Settings(_env_file=None, keys_file=str(keys_file)))
+    assert first.secret_key != INSECURE_DEFAULT_SECRET and len(first.secret_key) >= 32
+    Fernet(first.encryption_key.encode())  # a valid key
+    assert keys_file.stat().st_mode & 0o777 == 0o600
+
+    again = ensure_keys(Settings(_env_file=None, keys_file=str(keys_file)))
+    assert (again.secret_key, again.encryption_key) == (first.secret_key, first.encryption_key)
+
+
+def test_keys_set_in_the_environment_win(tmp_path):
+    from app.core.config import ensure_keys
+
+    keys_file = tmp_path / "keys.env"
+    mine = Fernet.generate_key().decode()
+    settings = ensure_keys(
+        Settings(_env_file=None, secret_key="s" * 64, encryption_key=mine, keys_file=str(keys_file))
+    )
+    assert settings.encryption_key == mine and not keys_file.exists()
+
+    # Only the missing one comes from the file.
+    settings = ensure_keys(
+        Settings(_env_file=None, secret_key="s" * 64, encryption_key="", keys_file=str(keys_file))
+    )
+    assert settings.secret_key == "s" * 64 and settings.encryption_key != mine
+
+
+def test_unusable_keys_file_leaves_keys_unset(tmp_path):
+    from app.core.config import ensure_keys
+
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("")
+    settings = ensure_keys(
+        Settings(_env_file=None, secret_key="", encryption_key="", keys_file=str(blocker / "k.env"))
+    )
+    assert settings.secret_key == INSECURE_DEFAULT_SECRET and not settings.encryption_key
+
+
+def test_show_keys_includes_the_backup_password(tmp_path, monkeypatch):
+    keys_file = tmp_path / "keys.env"
+    monkeypatch.setenv("KEYS_FILE", str(keys_file))
+    monkeypatch.delenv("RESTIC_PASSWORD", raising=False)
+    get_settings.cache_clear()
+    runner = CliRunner()
+    result = runner.invoke(cli_app, ["show-keys"])
+    assert result.exit_code == 0 and "ENCRYPTION_KEY=" in result.output
+    assert "RESTIC_PASSWORD" not in result.output  # backups never ran
+
+    (tmp_path / "backup-password").write_text("generated-by-backup-service\n")
+    result = runner.invoke(cli_app, ["show-keys"])
+    assert "RESTIC_PASSWORD=generated-by-backup-service" in result.output
+
+    monkeypatch.setenv("RESTIC_PASSWORD", "from-env")  # a restored install: env wins
+    result = runner.invoke(cli_app, ["show-keys"])
+    assert "RESTIC_PASSWORD=from-env" in result.output

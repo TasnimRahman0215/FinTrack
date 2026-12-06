@@ -1,10 +1,10 @@
-# FinTrack: `docker compose up -d`, then open http://localhost:3000
-# First time: cp backend/.env.example backend/.env and fill SECRET_KEY / ENCRYPTION_KEY
-#   (generate them with: docker compose run --rm backend fintrack gen-keys)
+# FinTrack: `docker compose up -d --build`, then open http://localhost:3000
+# No configuration needed: SECRET_KEY and ENCRYPTION_KEY are generated on first start and kept in
+# the data volume. Save them in a password manager: docker compose exec backend fintrack show-keys
 #
-# Where settings go: app settings live in backend/.env. DATABASE_URL, FRONTEND_PORT,
-# BACKEND_PORT and POSTGRES_PASSWORD are read by this file, so they go in the .env next to it
-# (see .env.example). A DATABASE_URL in backend/.env is ignored in Docker: the line below wins.
+# Where settings go: optional app settings go in backend/.env (see backend/.env.example).
+# DATABASE_URL, FRONTEND_PORT, BACKEND_PORT and POSTGRES_PASSWORD are read by this file, so they
+# go in the .env next to it (see .env.example). A DATABASE_URL in backend/.env is ignored in Docker: the line below wins.
 
 # Hardening shared by the app containers: a read-only filesystem (only the data volume and a
 # small /tmp are writable), no Linux capabilities, and no privilege escalation. Even with a
@@ -16,9 +16,13 @@ x-hardened: &hardened
 
 services:
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      target: app
     image: fintrack-backend:local
-    env_file: backend/.env
+    env_file:
+      - path: backend/.env
+        required: false
     environment:
       # Set DATABASE_URL in ./.env (not backend/.env) to use Postgres.
       DATABASE_URL: ${DATABASE_URL:-sqlite:////data/fintrack.db}
@@ -76,7 +80,9 @@ services:
   worker:
     image: fintrack-backend:local
     profiles: ["worker"]
-    env_file: backend/.env
+    env_file:
+      - path: backend/.env
+        required: false
     environment:
       DATABASE_URL: ${DATABASE_URL:-sqlite:////data/fintrack.db}
       RUN_SCHEDULER: "true"
@@ -90,7 +96,43 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Optional automatic backups: hourly restic snapshots to an external disk and/or an off-site
+  # rest-server, with a heartbeat to Uptime Kuma. See docs/backup-local.md and
+  # docs/backup-google-vm.md.
+  backup:
+    build:
+      context: ./backend
+      target: backup
+    image: fintrack-backup:local
+    profiles: ["backup"]
+    # A fixed hostname keeps restic's snapshot history continuous across container rebuilds.
+    hostname: fintrack-backup
+    # Both optional: with no settings it backs up to a disk named FinTrackBackup.
+    env_file:
+      - path: backend/.env
+        required: false
+      - path: backup.env
+        required: false
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/fintrack.db}
+      RESTIC_CACHE_DIR: /cache
+    <<: *hardened
+    # The plaintext database snapshot only ever lives here, in RAM. Must fit the whole database.
+    tmpfs: ["/tmp:size=${BACKUP_TMPFS_SIZE:-512m},mode=1777"]
+    volumes:
+      - fintrack-data:/data
+      - fintrack-restic-cache:/cache
+      # External disks. The whole folder rather than one disk, so a disk that is unplugged or
+      # mounts late fails that one backup (and alerts) instead of stopping the service, and the
+      # backup can never write to the internal disk in its place.
+      - ${BACKUP_DISKS_PATH:-/Volumes}:/disks
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
 # Named volumes persist data across rebuilds. fintrack-data holds the SQLite database: back it up.
 volumes:
   fintrack-data:
   fintrack-pg:
+  fintrack-restic-cache:

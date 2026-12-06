@@ -9,6 +9,41 @@ then see **your own** finances, **another member's** shared finances, or the **w
 - Read-only: FinTrack can never move money
 - The only cost is SimpleFIN Bridge ($15/year)
 
+## Quick start
+Install [Docker](https://docs.docker.com/get-docker/) (on a Mac, [OrbStack](https://orbstack.dev)
+works too), then:
+
+```bash
+git clone https://github.com/TasnimRahman0215/FinTrack.git
+cd FinTrack
+docker compose up -d --build
+```
+Open <http://localhost:3000> and create your account. Then connect your banks: set up
+[SimpleFIN Bridge](docs/simplefin.md) ($15/year), and paste its setup token into
+**Settings → Add SimpleFIN connection**.
+
+That's all the setup there is. On first start FinTrack generates its two keys (`SECRET_KEY` and
+`ENCRYPTION_KEY`) and keeps them with your data. Copy them into your password manager. You'll need them
+to move FinTrack to another computer:
+
+```bash
+docker compose exec backend fintrack show-keys
+```
+
+Once backups are on, this also prints the backup password. On a new computer, paste the whole output
+into `backend/.env`.
+
+## Highly recommended next steps
+
+- **[Connect your banks with SimpleFIN Bridge](docs/simplefin.md):** getting a setup token, how
+  syncing works, and trying it with demo data.
+- **[Use it from other devices with Tailscale](docs/tailscale.md):** a private HTTPS address like
+  `https://fintrack.<your-tailnet>.ts.net`.
+- **[Back up to an external disk](docs/backup-local.md):** encrypted hourly backups.
+- **[Back up off-site to a free Google Cloud VM](docs/backup-google-vm.md):** append-only backups
+  that ransomware can't delete, and alerts on your phone if FinTrack or the backups stop.
+
+
 ## Status
 
 Phase 1 (foundation) is done:
@@ -24,39 +59,24 @@ Phase 1 (foundation) is done:
 Next up: family invites (reader/contributor), categories, date ranges, charts, investments,
 and CSV import. See [docs/architecture.md](docs/architecture.md#roadmap).
 
-## Quick start (Docker)
+## Good to know
 
-```bash
-cp backend/.env.example backend/.env
-docker compose run --rm backend fintrack gen-keys   # paste both lines into backend/.env
-docker compose up -d --build
-```
-
-Open <http://localhost:3000>, create your account, then go to **Settings → Add SimpleFIN connection**.
-The app only listens on this machine. To use it from your phone, put HTTPS in front of it, e.g.
-`tailscale serve --bg 3000` (then open `https://<machine>.<tailnet>.ts.net` and set `COOKIE_SECURE=true`).
-
-- The backend refuses to start until `SECRET_KEY` is set in `backend/.env`.
+- FinTrack only listens on this computer (`localhost`) until you set up Tailscale or another HTTPS
+  proxy.
 - Data lives in the `fintrack-data` Docker volume (SQLite). Run it on an **encrypted disk**
-  (FileVault, LUKS): the database itself isn't encrypted.
-- Back up with `docker compose exec backend fintrack backup` (encrypted with `ENCRYPTION_KEY`;
-  restore with `fintrack restore-backup <file> --to <path>`). Keep `ENCRYPTION_KEY` in a password
-  manager, separate from the backups: without it, neither backups nor saved connections can be opened.
-- Newly synced accounts are private to whoever connected them. Share them from the **Accounts** page.
-- Beyond your own machine, serve FinTrack over HTTPS (e.g. Tailscale) and set `COOKIE_SECURE=true`.
-  Give it its own hostname rather than a port next to other apps (browsers share cookies across
-  ports). If a reverse proxy sits in front, set `TRUSTED_PROXIES` (see `.env.example`).
-- Forgot a password? `docker compose run --rm backend fintrack reset-password you@example.com`.
+  (FileVault, BitLocker, LUKS): the database itself isn't encrypted.
+- Optional settings go in `backend/.env` (copy `backend/.env.example`; every line has a default).
+  Apply changes with `docker compose up -d`.
 - Once everyone in your household has signed up, set `ALLOW_SIGNUP=false` in `backend/.env`.
   Until then, anyone who can reach the server can create an account.
+- Newly synced accounts are private to whoever connected them. Share them from the **Accounts** page.
+- Forgot a password? `docker compose run --rm backend fintrack reset-password you@example.com`.
+- One-off encrypted backup: `docker compose exec backend fintrack backup` (restore with
+  `fintrack restore-backup <file> --to <path>`).
 - To use Postgres in Docker, set `DATABASE_URL` in the `.env` next to `docker-compose.yml`
   (see `.env.example`); a `DATABASE_URL` in `backend/.env` is ignored there.
-- `SECRET_KEY` and `ENCRYPTION_KEY` are **not** from SimpleFIN. FinTrack generates them (`fintrack gen-keys`).
-  The only SimpleFIN value is the **setup token**, and you paste that into the app's UI, not into `.env`.
-- To get a real setup token, open <https://bridge.simplefin.org/simplefin/create>.
-- To try it without a real bank, paste the demo setup token from
-  <https://beta-bridge.simplefin.org/info/developers>. Each demo token works once; reload that page for a new one.
-  The demo access URL `https://demo:demo@beta-bridge.simplefin.org/simplefin` also works and can be reused.
+- `SECRET_KEY` and `ENCRYPTION_KEY` are **not** from SimpleFIN. The only SimpleFIN value is the
+  **setup token**, and you paste it into the app (see [docs/simplefin.md](docs/simplefin.md)).
 
 ## Local development (no Docker)
 
@@ -67,7 +87,7 @@ Requirements: Python 3.12+ with [uv](https://docs.astral.sh/uv/), Node 20.19+.
 cd backend
 uv venv .venv && source .venv/bin/activate
 uv sync --active                  # installs everything into backend/.venv
-cp .env.example .env              # then: fintrack gen-keys, and paste the keys into .env
+cp .env.example .env              # optional; keys are generated into data/keys.env on first start
 alembic upgrade head
 uvicorn app.main:app --reload
 
