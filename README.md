@@ -41,7 +41,7 @@ into `backend/.env`.
   `https://fintrack.<your-tailnet>.ts.net`.
 - **[Back up to an external disk](docs/backup-local.md):** encrypted hourly backups.
 - **[Back up off-site to a free Google Cloud VM](docs/backup-google-vm.md):** append-only backups
-  that ransomware can't delete, and alerts on your phone if FinTrack or the backups stop.
+  that ransomware can't delete.
 
 
 ## Status

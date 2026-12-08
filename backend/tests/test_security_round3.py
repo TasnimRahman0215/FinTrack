@@ -383,5 +383,7 @@ def test_show_keys_includes_the_backup_password(tmp_path, monkeypatch):
     assert "RESTIC_PASSWORD=generated-by-backup-service" in result.output
 
     monkeypatch.setenv("RESTIC_PASSWORD", "from-env")  # a restored install: env wins
+    monkeypatch.setenv("RESTIC_REPO_VM", "rest:https://u:p@backup-vm.example.ts.net/fintrack/")
     result = runner.invoke(cli_app, ["show-keys"])
     assert "RESTIC_PASSWORD=from-env" in result.output
+    assert "RESTIC_REPO_VM=rest:https://u:p@backup-vm" in result.output

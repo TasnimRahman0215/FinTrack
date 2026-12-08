@@ -53,8 +53,8 @@ step 2's `echo` line, then run the restore commands above.
 
 | In `docker compose logs backup` | Fix |
 | --- | --- |
-| `repository does not exist` | The disk isn't plugged in, or isn't named `FinTrackBackup`. |
+| `the backup disk isn't connected` | Plug the disk in. It must be named `FinTrackBackup`. |
 | `wrong password` | Put the `RESTIC_PASSWORD` from your saved keys in `backend/.env`. |
 
-To get a phone alert when backups fail, set up Uptime Kuma from the
-[off-site guide](backup-google-vm.md).
+To get an email when backups fail, see
+[the off-site guide](backup-google-vm.md#optional-get-an-email-if-backups-stop) (works without the VM).

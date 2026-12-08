@@ -97,7 +97,7 @@ services:
     restart: unless-stopped
 
   # Optional automatic backups: hourly restic snapshots to an external disk and/or an off-site
-  # rest-server, with a heartbeat to Uptime Kuma. See docs/backup-local.md and
+  # rest-server, with an optional heartbeat for alerts. See docs/backup-local.md and
   # docs/backup-google-vm.md.
   backup:
     build:
