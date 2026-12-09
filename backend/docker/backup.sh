@@ -6,8 +6,8 @@
 # repository: an external disk (RESTIC_REPO_SSD) and/or an off-site rest-server (RESTIC_REPO_VM).
 # restic encrypts and deduplicates, so the plaintext snapshot never touches a disk, and hourly
 # copies of a mostly-unchanged database cost little space. Once a day it prunes old snapshots on
-# the disk and checks every repository. Each run reports to BACKUP_PING_URL (an Uptime Kuma push
-# monitor), so a backup that fails or stops running pages you.
+# the disk and checks every repository. Each run reports to BACKUP_PING_URL (a Healthchecks.io
+# check or Uptime Kuma push monitor), so a backup that fails or stops running alerts you.
 #
 # Usage: docker compose run --rm backup <command>
 #   loop                            back up now, then every BACKUP_INTERVAL_MINUTES (the default)
@@ -20,9 +20,9 @@
 #   gen-password                    print a new random RESTIC_PASSWORD
 #
 # No settings are needed for the external disk: the password is generated on first run (see
-# ensure_password) and the disk is /disks/FinTrackBackup. Everything else (the off-site server,
-# alerts) goes in backup.env; see backup.env.example. backend/.env is read too, so the output of
-# `fintrack show-keys` pasted there is all a new computer needs.
+# ensure_password) and the disk is /disks/FinTrackBackup. The off-site server (RESTIC_REPO_VM) and
+# alerts (BACKUP_PING_URL) go in backend/.env (or backup.env; see backup.env.example), so the
+# output of `fintrack show-keys` pasted into backend/.env is all a new computer needs.
 
 set -u
 umask 077
@@ -72,16 +72,21 @@ on_repo() {
     RESTIC_REPOSITORY=$url restic "$@"
 }
 
-# Report to the Uptime Kuma push monitor, if one is set. Kuma's copied push URL already has a
-# ?status=up&msg=OK query; it's replaced with this run's result.
+# Report each run to BACKUP_PING_URL, if set. Two kinds of monitor work:
+#  - Healthchecks.io (or any URL like it): a plain request means success, URL + /fail a failure.
+#  - Uptime Kuma push URLs (.../api/push/...): ?status=up or down (its copied query is replaced).
 ping_monitor() {
     [ -n "${BACKUP_PING_URL:-}" ] || return 0
     python - "$BACKUP_PING_URL" "$1" "$2" <<'PY' || log "WARNING: couldn't report to BACKUP_PING_URL"
 import sys, urllib.parse, urllib.request
-url, status, msg = sys.argv[1].split("?")[0], sys.argv[2], sys.argv[3]
-query = urllib.parse.urlencode({"status": status, "msg": msg, "ping": ""})
+url, status, msg = sys.argv[1], sys.argv[2], sys.argv[3]
+if "/api/push/" in url:
+    query = urllib.parse.urlencode({"status": status, "msg": msg, "ping": ""})
+    url = f"{url.split('?')[0]}?{query}"
+elif status != "up":
+    url = url.rstrip("/") + "/fail"
 try:
-    urllib.request.urlopen(f"{url}?{query}", timeout=20).read()
+    urllib.request.urlopen(url, timeout=20).read()
 except Exception as exc:
     sys.exit(f"{exc}")
 PY
@@ -104,13 +109,45 @@ for table in tables:
 PY
 }
 
+# The disk repository counts only while its disk is plugged in, or once it has been used: a
+# computer that never had a backup disk just skips it, while an unplugged disk that held backups
+# is a failure (and an alert).
+DISK_USED_STAMP=/cache/disk-used
+disk_connected() {
+    url=$(repo_url ssd)
+    case "$url" in
+        "/"*) [ -d "$(dirname "$url")" ] ;;
+        *) return 0 ;;
+    esac
+}
+
+# An unreachable rest-server makes restic retry for about 15 minutes per command, so check first
+# that it answers at all (any HTTP reply counts) and fail the run quickly when it doesn't.
+server_reachable() {
+    case "$(repo_url "$1")" in
+        rest:*) ;;
+        *) return 0 ;;
+    esac
+    python - "$(repo_url "$1")" <<'PY'
+import sys, urllib.error, urllib.parse, urllib.request
+parts = urllib.parse.urlsplit(sys.argv[1][len("rest:"):])
+url = f"{parts.scheme}://{parts.hostname}{':' + str(parts.port) if parts.port else ''}/"
+try:
+    urllib.request.urlopen(url, timeout=15)
+except urllib.error.HTTPError:
+    pass  # it answered
+except Exception as exc:
+    sys.exit(f"can't reach {parts.hostname}: {exc}")
+PY
+}
+
 # Daily: drop old snapshots from the disk (the off-site server is append-only, so it can't
 # be pruned from here, by design) and check every repository. Runs once per calendar day.
 maintenance() {
     today=$(date +%F)
     [ "$(cat "$MAINTENANCE_STAMP" 2>/dev/null)" = "$today" ] && return 0
     ok=1
-    for name in $(configured_repos); do
+    for name in "$@"; do
         if [ "$name" = ssd ]; then
             # shellcheck disable=SC2086  # KEEP_POLICY is a list of flags
             on_repo ssd forget --host "$HOST_TAG" $KEEP_POLICY --prune --quiet || ok=0
@@ -127,12 +164,29 @@ maintenance() {
 }
 
 run_backup() {
-    repos=$(configured_repos)
-    if [ -z "$repos" ]; then
-        log "ERROR: no repository configured; set RESTIC_REPO_SSD and/or RESTIC_REPO_VM in backup.env"
-        ping_monitor down "no repository configured"
+    failed=""
+    active=""
+    for name in $(configured_repos); do
+        if [ "$name" = ssd ] && ! disk_connected; then
+            if [ -f "$DISK_USED_STAMP" ]; then
+                log "ERROR: the backup disk isn't connected (expected $(dirname "$(repo_url ssd)"))"
+                failed="$failed ssd"
+            fi
+            continue
+        fi
+        if ! server_reachable "$name"; then
+            log "ERROR: backup to $name failed (server unreachable)"
+            failed="$failed $name"
+            continue
+        fi
+        active="$active $name"
+    done
+    if [ -z "$active" ] && [ -z "$failed" ]; then
+        log "ERROR: nowhere to back up: plug in a disk named FinTrackBackup, or set RESTIC_REPO_VM"
+        ping_monitor down "nowhere to back up"
         return 1
     fi
+
     rm -rf "$STAGE"
     if ! fintrack backup --plaintext --dest "$STAGE" --keep 1 >/dev/null; then
         log "ERROR: couldn't snapshot the database"
@@ -142,12 +196,14 @@ run_backup() {
     fi
     snapshot=$(ls "$STAGE"/fintrack-*.db)
 
-    failed=""
-    for name in $repos; do
+    done_repos=""
+    for name in $active; do
         ensure_repo "$name" || true
         if on_repo "$name" backup --host "$HOST_TAG" --tag fintrack --quiet \
             --stdin --stdin-filename "$SNAPSHOT_NAME" < "$snapshot"; then
             log "backed up to $name"
+            done_repos="$done_repos $name"
+            [ "$name" = ssd ] && touch "$DISK_USED_STAMP"
         else
             log "ERROR: backup to $name failed"
             failed="$failed $name"
@@ -155,7 +211,8 @@ run_backup() {
     done
     rm -rf "$STAGE"
 
-    if ! maintenance; then
+    # shellcheck disable=SC2086  # a list of repository names
+    if [ -n "$done_repos" ] && ! maintenance $done_repos; then
         failed="$failed maintenance"
         log "ERROR: daily prune/check failed (it will retry next run)"
     fi
@@ -164,7 +221,7 @@ run_backup() {
         ping_monitor down "failed:$failed"
         return 1
     fi
-    ping_monitor up "ok: $(repo_list)"
+    ping_monitor up "ok:$done_repos"
 }
 
 # Create a repository the first time it's used. restic exits with 10 only when there is no
@@ -234,7 +291,7 @@ loop() {
     interval=$(( ${BACKUP_INTERVAL_MINUTES:-60} * 60 ))
     # Exit promptly on `docker compose stop` (sleep runs in the background so the trap fires).
     trap 'log "stopping"; exit 0' TERM INT
-    log "backing up every ${BACKUP_INTERVAL_MINUTES:-60} minutes to: $(repo_list)"
+    log "backing up every ${BACKUP_INTERVAL_MINUTES:-60} minutes"
     while :; do
         run_backup || true
         sleep "$interval" &
