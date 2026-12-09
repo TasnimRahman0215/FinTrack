@@ -38,7 +38,7 @@ def gen_keys() -> None:
 
 @app.command("show-keys")
 def show_keys() -> None:
-    """Print FinTrack's keys and backup settings, to save in your password manager.
+    """Print FinTrack's keys (and the backup password, once backups run) for your password manager.
 
     To move FinTrack to another machine, paste the output into that machine's backend/.env.
     """
@@ -55,10 +55,6 @@ def show_keys() -> None:
         backup_password = password_file.read_text().strip()
     if backup_password:
         typer.echo(f"RESTIC_PASSWORD={backup_password}")
-    # Off-site backup settings, if they're in backend/.env: needed to restore on a new computer.
-    for name in ("RESTIC_REPO_VM", "BACKUP_PING_URL"):
-        if os.environ.get(name):
-            typer.echo(f"{name}={os.environ[name]}")
 
 
 @app.command()
